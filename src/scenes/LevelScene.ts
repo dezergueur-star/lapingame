@@ -2,40 +2,30 @@ import Phaser from 'phaser';
 import { HEROES, Hero } from '../heroes';
 import { GAME_WIDTH, GAME_HEIGHT } from '../config';
 
-const TILE = 16;
 
-// Niveau de test provisoire (le vrai Marais sacré sera dessiné dans Tiled à l'étape 2).
-// Légende : # sol, E ennemi, P départ joueur, F drapeau d'arrivée
-const MAP = [
-  '                                                                                                    ',
-  '                                                                                                    ',
-  '                                                                                                    ',
-  '                                                                                                    ',
-  '                                                                                                    ',
-  '                                    ####                                                            ',
-  '                                                          E                                         ',
-  '                          ####                         #######               ###                    ',
-  '                                          E                                                         ',
-  '                 ###                 ##########                    ####                             ',
-  '                                                                                           F        ',
-  '  P                    E                          E                      E          E               ',
-  '##########################   ###########   ###########################   #########################  ',
-  '##########################   ###########   ###########################   #########################  ',
-  '##########################   ###########   ###########################   #########################  ',
-  '##########################   ###########   ###########################   #########################  ',
-  '##########################   ###########   ###########################   #########################  '
-];
+// Niveaux disponibles : la carte vient d'un fichier Tiled (public/assets/maps/*.tmj)
+const LEVELS = {
+  marais: { map: 'map-marais', tiles: 'tiles-marais', tileset: 'marais', title: 'Niveau 1 · Le Marais sacré', bg: '#0f2a2c' }
+};
+type LevelId = keyof typeof LEVELS;
 
 type Enemy = Phaser.Physics.Arcade.Sprite & { carried?: boolean; thrown?: boolean };
 
 export class LevelScene extends Phaser.Scene {
   private hero!: Hero;
+  private levelId: LevelId = 'marais';
   private player!: Phaser.Physics.Arcade.Sprite;
-  private ground!: Phaser.Physics.Arcade.StaticGroup;
+  private terrain!: Phaser.Tilemaps.TilemapLayer;
+  private platforms!: Phaser.Tilemaps.TilemapLayer;
+  private water!: Phaser.Tilemaps.TilemapLayer;
   private enemies!: Phaser.Physics.Arcade.Group;
   private spells!: Phaser.Physics.Arcade.Group;
+  private checkpoints!: Phaser.Physics.Arcade.StaticGroup;
   private flag!: Phaser.Physics.Arcade.Image;
+  private bgFar!: Phaser.GameObjects.TileSprite;
+  private bgNear!: Phaser.GameObjects.TileSprite;
   private keys!: Record<'left' | 'right' | 'up' | 'jump' | 'a' | 'd' | 'w' | 'action' | 'action2', Phaser.Input.Keyboard.Key>;
+  private touch = { left: false, right: false, jump: false, jumpPressed: false, action: false };
   private hearts: Phaser.GameObjects.Image[] = [];
   private life = 3;
   private invulnerableUntil = 0;
@@ -44,58 +34,80 @@ export class LevelScene extends Phaser.Scene {
   private spawn = new Phaser.Math.Vector2();
   private finished = false;
   private facing = 1;
-  private touch = { left: false, right: false, jump: false, jumpPressed: false, action: false };
+  private worldH = 0;
 
   constructor() { super('Level'); }
 
-  init(data: { heroId?: string }) {
+  init(data: { heroId?: string; level?: LevelId }) {
     this.hero = HEROES.find((h) => h.id === data.heroId) ?? HEROES[0];
+    this.levelId = data.level ?? 'marais';
     this.life = 3;
     this.carried = null;
     this.finished = false;
     this.invulnerableUntil = 0;
+    this.touch = { left: false, right: false, jump: false, jumpPressed: false, action: false };
   }
 
   create() {
-    this.cameras.main.setBackgroundColor('#1d2b2a');
-    this.ground = this.physics.add.staticGroup();
-    this.enemies = this.physics.add.group();
-    this.spells = this.physics.add.group({ allowGravity: false });
+    const lvl = LEVELS[this.levelId];
+    this.cameras.main.setBackgroundColor(lvl.bg);
 
-    MAP.forEach((row, y) => {
-      [...row].forEach((c, x) => {
-        const px = x * TILE + TILE / 2;
-        const py = y * TILE + TILE / 2;
-        if (c === '#') this.ground.create(px, py, 'ground');
-        else if (c === 'P') this.spawn.set(px, py);
-        else if (c === 'E') this.spawnEnemy(px, py);
-        else if (c === 'F') this.flag = this.physics.add.staticImage(px, py - 8, 'flag');
-      });
-    });
+    // Fonds en parallaxe (fixés à l'écran, défilent avec la caméra)
+    this.bgFar = this.add.tileSprite(0, 0, GAME_WIDTH, GAME_HEIGHT, 'bg-far').setOrigin(0).setScrollFactor(0);
+    this.bgNear = this.add.tileSprite(0, 0, GAME_WIDTH, GAME_HEIGHT, 'bg-near').setOrigin(0).setScrollFactor(0);
 
-    const worldW = MAP[0].length * TILE;
-    const worldH = MAP.length * TILE;
-    this.physics.world.setBounds(0, 0, worldW, worldH + 200);
+    // Carte Tiled
+    const map = this.make.tilemap({ key: lvl.map });
+    const tiles = map.addTilesetImage(lvl.tileset, lvl.tiles)!;
+    this.water = map.createLayer('eau', tiles)!;
+    map.createLayer('decor', tiles);
+    this.terrain = map.createLayer('terrain', tiles)!;
+    this.platforms = map.createLayer('plateformes', tiles)!;
+    this.terrain.setCollisionByExclusion([-1]);
+    // Nénuphars et planches : on peut sauter au travers par dessous
+    this.platforms.forEachTile((t) => { if (t.index > 0) t.setCollision(false, false, true, false); });
+
+    const worldW = map.widthInPixels;
+    this.worldH = map.heightInPixels;
+    this.physics.world.setBounds(0, 0, worldW, this.worldH + 200);
     this.physics.world.setBoundsCollision(true, true, false, false);
 
+    this.enemies = this.physics.add.group();
+    this.spells = this.physics.add.group({ allowGravity: false });
+    this.checkpoints = this.physics.add.staticGroup();
+
+    for (const o of map.getObjectLayer('objets')?.objects ?? []) {
+      const x = o.x ?? 0, y = o.y ?? 0; // y = bas de l'objet
+      switch (o.type || o.name) {
+        case 'spawn': this.spawn.set(x, y - 11); break;
+        case 'frog': this.spawnFrog(x, y - 8); break;
+        case 'dragonfly': this.spawnDragonfly(x, y - 6); break;
+        case 'checkpoint': this.checkpoints.create(x, y - 16, 'checkpoint-off'); break;
+        case 'flag': this.flag = this.physics.add.staticImage(x, y - 16, 'flag'); break;
+      }
+    }
+
     this.player = this.physics.add.sprite(this.spawn.x, this.spawn.y, 'hero-' + this.hero.id);
-    this.player.setCollideWorldBounds(true);
+    this.player.setCollideWorldBounds(true).setDepth(5);
     (this.player.body as Phaser.Physics.Arcade.Body).setSize(12, 20).setOffset(2, 2);
 
-    this.physics.add.collider(this.player, this.ground);
-    this.physics.add.collider(this.enemies, this.ground);
+    this.physics.add.collider(this.player, this.terrain);
+    this.physics.add.collider(this.player, this.platforms);
+    this.physics.add.collider(this.enemies, this.terrain);
+    this.physics.add.collider(this.enemies, this.platforms);
     this.physics.add.overlap(this.player, this.enemies, (_p, e) => this.touchEnemy(e as Enemy));
     this.physics.add.overlap(this.spells, this.enemies, (s, e) => { (s as Phaser.GameObjects.GameObject).destroy(); this.killEnemy(e as Enemy); });
-    this.physics.add.collider(this.spells, this.ground, (s) => (s as Phaser.GameObjects.GameObject).destroy());
+    this.physics.add.collider(this.spells, this.terrain, (s) => (s as Phaser.GameObjects.GameObject).destroy());
     this.physics.add.overlap(this.enemies, this.enemies, (a, b) => {
       const ea = a as Enemy, eb = b as Enemy;
       if (ea.thrown && eb !== this.carried) { this.killEnemy(eb); this.killEnemy(ea); }
       else if (eb.thrown && ea !== this.carried) { this.killEnemy(ea); this.killEnemy(eb); }
     });
+    this.physics.add.overlap(this.player, this.checkpoints, (_p, c) => this.reachCheckpoint(c as Phaser.Physics.Arcade.Image));
     this.physics.add.overlap(this.player, this.flag, () => this.win());
 
     const cam = this.cameras.main;
-    cam.setBounds(0, 0, worldW, Math.max(worldH, GAME_HEIGHT));
+    cam.setBounds(0, 0, worldW, Math.max(this.worldH, GAME_HEIGHT));
     cam.startFollow(this.player, true, 0.15, 0.15);
     cam.setDeadzone(60, 40);
 
@@ -106,14 +118,17 @@ export class LevelScene extends Phaser.Scene {
       a: kb.addKey(K.A), d: kb.addKey(K.D), w: kb.addKey(K.W), action: kb.addKey(K.X), action2: kb.addKey(K.J)
     };
     kb.on('keydown-ESC', () => this.scene.start('Select'));
-
-    this.touch = { left: false, right: false, jump: false, jumpPressed: false, action: false };
     if (this.sys.game.device.input.touch) this.addTouchControls();
 
     this.hearts = [];
-    for (let i = 0; i < 3; i++) this.hearts.push(this.add.image(12 + i * 14, 12, 'heart').setScrollFactor(0));
+    for (let i = 0; i < 3; i++) this.hearts.push(this.add.image(12 + i * 14, 12, 'heart').setScrollFactor(0).setDepth(10));
     this.add.text(GAME_WIDTH - 6, 6, `${this.hero.name}  ·  X/J : action  ·  Échap : héros`, { fontFamily: 'monospace', fontSize: '9px', color: '#cfe8c0' })
-      .setOrigin(1, 0).setScrollFactor(0);
+      .setOrigin(1, 0).setScrollFactor(0).setDepth(10);
+
+    // Titre du niveau au départ
+    const title = this.add.text(GAME_WIDTH / 2, 60, lvl.title, { fontFamily: 'monospace', fontSize: '18px', color: '#ffd23f' })
+      .setOrigin(0.5).setScrollFactor(0).setDepth(10).setStroke('#000000', 4);
+    this.tweens.add({ targets: title, alpha: 0, delay: 1800, duration: 600, onComplete: () => title.destroy() });
   }
 
   // Boutons tactiles pour jouer sur téléphone
@@ -121,8 +136,8 @@ export class LevelScene extends Phaser.Scene {
     this.input.addPointer(3);
     const y = GAME_HEIGHT - 30;
     const btn = (x: number, label: string, down: () => void, up: () => void) => {
-      const c = this.add.circle(x, y, 22, 0xffffff, 0.18).setScrollFactor(0).setDepth(10).setInteractive();
-      this.add.text(x, y, label, { fontFamily: 'monospace', fontSize: '16px', color: '#ffffff' }).setOrigin(0.5).setScrollFactor(0).setDepth(11).setAlpha(0.8);
+      const c = this.add.circle(x, y, 22, 0xffffff, 0.18).setScrollFactor(0).setDepth(20).setInteractive();
+      this.add.text(x, y, label, { fontFamily: 'monospace', fontSize: '16px', color: '#ffffff' }).setOrigin(0.5).setScrollFactor(0).setDepth(21).setAlpha(0.8);
       c.on('pointerdown', down);
       c.on('pointerup', up);
       c.on('pointerout', up);
@@ -134,16 +149,26 @@ export class LevelScene extends Phaser.Scene {
     btn(GAME_WIDTH - 34, '▲', () => { t.jump = true; t.jumpPressed = true; }, () => (t.jump = false));
   }
 
-  private spawnEnemy(x: number, y: number) {
+  // Crapaud : marche, fait demi-tour au bord, bondit de temps en temps
+  private spawnFrog(x: number, y: number) {
     const e = this.enemies.create(x, y, 'enemy') as Enemy;
-    e.setVelocityX(-40);
-    e.setBounceX(1);
-    e.setCollideWorldBounds(true);
-    e.setData('dir', -1);
+    e.setCollideWorldBounds(true).setData('kind', 'frog').setData('dir', -1).setData('nextHop', Phaser.Math.Between(1500, 3500));
+    (e.body as Phaser.Physics.Arcade.Body).setSize(14, 13).setOffset(1, 3);
   }
 
-  update(time: number) {
+  // Libellule : vole en ondulant, aller-retour sur une courte distance
+  private spawnDragonfly(x: number, y: number) {
+    const e = this.enemies.create(x, y, 'dragonfly') as Enemy;
+    (e.body as Phaser.Physics.Arcade.Body).setAllowGravity(false).setSize(14, 8).setOffset(1, 2);
+    e.setData('kind', 'dragonfly').setData('homeX', x).setData('homeY', y).setData('phase', Math.random() * Math.PI * 2);
+  }
+
+  update(time: number, delta: number) {
+    const cam = this.cameras.main;
+    this.bgFar.tilePositionX = cam.scrollX * 0.15;
+    this.bgNear.tilePositionX = cam.scrollX * 0.4;
     if (this.finished) return;
+
     const body = this.player.body as Phaser.Physics.Arcade.Body;
     const t = this.touch;
     const left = this.keys.left.isDown || this.keys.a.isDown || t.left;
@@ -180,7 +205,21 @@ export class LevelScene extends Phaser.Scene {
       (this.carried.body as Phaser.Physics.Arcade.Body).setVelocity(0, 0);
     }
 
-    // Ennemis : demi-tour au bord des plateformes et contre les murs
+    this.updateEnemies(time, delta);
+
+    // Eau du marais ou chute dans le vide : on perd un cœur et on revient au dernier totem
+    const inWater = this.water.getTileAtWorldXY(this.player.x, this.player.y + 4)?.index ?? -1;
+    if (inWater > 0 || this.player.y > this.worldH + 40) this.hurt(true);
+
+    // Clignotement d'invulnérabilité
+    this.player.setAlpha(time < this.invulnerableUntil && Math.floor(time / 80) % 2 === 0 ? 0.3 : 1);
+  }
+
+  private solidAt(x: number, y: number) {
+    return (this.terrain.getTileAtWorldXY(x, y)?.index ?? -1) > 0 || (this.platforms.getTileAtWorldXY(x, y)?.index ?? -1) > 0;
+  }
+
+  private updateEnemies(time: number, delta: number) {
     this.enemies.getChildren().forEach((obj) => {
       const e = obj as Enemy;
       if (!e.active || e.carried) return;
@@ -190,34 +229,49 @@ export class LevelScene extends Phaser.Scene {
         if (eb.blocked.left || eb.blocked.right || eb.blocked.down) this.killEnemy(e);
         return;
       }
+      if (e.getData('kind') === 'dragonfly') {
+        const phase = (e.getData('phase') as number) + delta / 1000;
+        e.setData('phase', phase);
+        const x = (e.getData('homeX') as number) + Math.sin(phase * 0.8) * 40;
+        e.setFlipX(Math.cos(phase * 0.8) < 0);
+        e.setPosition(x, (e.getData('homeY') as number) + Math.sin(phase * 3) * 8);
+        eb.updateFromGameObject();
+        return;
+      }
+      // Crapaud
       let dir = e.getData('dir') as number;
       if (eb.blocked.left) dir = 1;
       if (eb.blocked.right) dir = -1;
-      if (eb.blocked.down) {
-        const aheadX = e.x + dir * 10;
-        const below = this.ground.getChildren().some((g) => {
-          const gi = g as Phaser.Physics.Arcade.Image;
-          return Math.abs(gi.x - aheadX) < TILE / 2 && Math.abs(gi.y - (e.y + TILE)) < TILE / 2;
-        });
-        if (!below) dir = -dir;
-      }
+      if (eb.blocked.down && !this.solidAt(e.x + dir * 10, e.y + 12)) dir = -dir;
       e.setData('dir', dir);
-      eb.setVelocityX(40 * dir);
       e.setFlipX(dir > 0);
+      if (eb.blocked.down) {
+        eb.setVelocityX(35 * dir);
+        if (time > (e.getData('nextHop') as number)) {
+          eb.setVelocityY(-220);
+          e.setData('nextHop', time + Phaser.Math.Between(1800, 4000));
+        }
+      }
+      // Un crapaud tombé à l'eau disparaît
+      if ((this.water.getTileAtWorldXY(e.x, e.y + 4)?.index ?? -1) > 0) this.killEnemy(e);
     });
+  }
 
-    // Chute dans le vide
-    if (this.player.y > MAP.length * TILE + 40) { this.hurt(true); }
-
-    // Clignotement d'invulnérabilité
-    this.player.setAlpha(time < this.invulnerableUntil && Math.floor(time / 80) % 2 === 0 ? 0.3 : 1);
+  private reachCheckpoint(c: Phaser.Physics.Arcade.Image) {
+    if (c.getData('on')) return;
+    c.setData('on', true).setTexture('checkpoint-on');
+    this.spawn.set(c.x, c.y + 5);
+    for (let i = 0; i < 8; i++) {
+      const b = this.add.image(c.x + Phaser.Math.Between(-8, 8), c.y, 'bubble').setTint(0x7ff0d8);
+      this.tweens.add({ targets: b, y: c.y - 30 - Math.random() * 20, alpha: 0, duration: 700, onComplete: () => b.destroy() });
+    }
   }
 
   private touchEnemy(e: Enemy) {
     if (e.carried || e.thrown || !e.active) return;
     const pb = this.player.body as Phaser.Physics.Arcade.Body;
     // Écrasement par le dessus
-    if (pb.velocity.y > 0 && this.player.y < e.y - 8) {
+    if (pb.velocity.y > 0 && this.player.y < e.y - 6) {
       this.killEnemy(e);
       pb.setVelocityY(-280);
       return;
@@ -285,13 +339,7 @@ export class LevelScene extends Phaser.Scene {
 
   private dropCarried() {
     if (!this.carried) return;
-    const e = this.carried;
-    this.carried = null;
-    e.carried = false;
-    const b = e.body as Phaser.Physics.Arcade.Body;
-    b.setAllowGravity(true);
-    b.checkCollision.none = false;
-    e.setPosition(this.spawn.x + 40, this.spawn.y);
+    this.killEnemy(this.carried);
   }
 
   private fizz() {
@@ -301,9 +349,9 @@ export class LevelScene extends Phaser.Scene {
 
   private banner(text: string, color: string) {
     this.add.text(GAME_WIDTH / 2, GAME_HEIGHT / 2 - 10, text, { fontFamily: 'monospace', fontSize: '24px', color })
-      .setOrigin(0.5).setScrollFactor(0).setStroke('#000000', 4);
+      .setOrigin(0.5).setScrollFactor(0).setDepth(30).setStroke('#000000', 4);
     this.add.text(GAME_WIDTH / 2, GAME_HEIGHT / 2 + 20, 'ENTRÉE ou toucher : rejouer', { fontFamily: 'monospace', fontSize: '11px', color: '#ffffff' })
-      .setOrigin(0.5).setScrollFactor(0);
+      .setOrigin(0.5).setScrollFactor(0).setDepth(30);
     this.input.keyboard?.once('keydown-ENTER', () => this.scene.start('Select'));
     this.time.delayedCall(500, () => this.input.once('pointerdown', () => this.scene.start('Select')));
   }
@@ -312,7 +360,7 @@ export class LevelScene extends Phaser.Scene {
     if (this.finished) return;
     this.finished = true;
     this.physics.pause();
-    this.banner('NIVEAU RÉUSSI !', '#ffd23f');
+    this.banner('MARAIS TRAVERSÉ !', '#ffd23f');
   }
 
   private gameOver() {

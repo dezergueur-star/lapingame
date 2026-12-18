@@ -27,9 +27,22 @@ npm run dev      # serveur local
 npm run build    # vérification TypeScript + build dans dist/
 ```
 
+## Modifier les niveaux avec Tiled
+
+Les niveaux sont des cartes [Tiled](https://www.mapeditor.org/) (gratuit) dans `public/assets/maps/`.
+Ouvrez `marais.tmj` dans Tiled. Calques :
+
+- `eau` : l'eau du marais (tomber dedans fait perdre un cœur)
+- `decor` : roseaux, totems, champignons (sans collision)
+- `terrain` : sol et ruines (solides)
+- `plateformes` : nénuphars et planches (on les traverse par dessous)
+- `objets` : points avec le champ « Class » : `spawn`, `frog`, `dragonfly`, `checkpoint`, `flag`
+
+Le jeu de tuiles est `public/assets/tiles/marais.png` (tuiles de 16 × 16).
+
 ## Feuille de route
 
 1. Socle et sélection de héros (fait : formes provisoires)
-2. Niveau 1, le Marais sacré, conçu dans Tiled
+2. Niveau 1, le Marais sacré, conçu dans Tiled (fait)
 3. Habillage rétro : pixel art, sons 8 bits, écrans titre et fin
 4. Niveaux 2 et 3 (Désert, Lave), boss final, vies et score
