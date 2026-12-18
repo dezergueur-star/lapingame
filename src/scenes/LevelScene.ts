@@ -44,6 +44,7 @@ export class LevelScene extends Phaser.Scene {
   private spawn = new Phaser.Math.Vector2();
   private finished = false;
   private facing = 1;
+  private touch = { left: false, right: false, jump: false, jumpPressed: false, action: false };
 
   constructor() { super('Level'); }
 
@@ -106,10 +107,31 @@ export class LevelScene extends Phaser.Scene {
     };
     kb.on('keydown-ESC', () => this.scene.start('Select'));
 
+    this.touch = { left: false, right: false, jump: false, jumpPressed: false, action: false };
+    if (this.sys.game.device.input.touch) this.addTouchControls();
+
     this.hearts = [];
     for (let i = 0; i < 3; i++) this.hearts.push(this.add.image(12 + i * 14, 12, 'heart').setScrollFactor(0));
     this.add.text(GAME_WIDTH - 6, 6, `${this.hero.name}  ·  X/J : action  ·  Échap : héros`, { fontFamily: 'monospace', fontSize: '9px', color: '#cfe8c0' })
       .setOrigin(1, 0).setScrollFactor(0);
+  }
+
+  // Boutons tactiles pour jouer sur téléphone
+  private addTouchControls() {
+    this.input.addPointer(3);
+    const y = GAME_HEIGHT - 30;
+    const btn = (x: number, label: string, down: () => void, up: () => void) => {
+      const c = this.add.circle(x, y, 22, 0xffffff, 0.18).setScrollFactor(0).setDepth(10).setInteractive();
+      this.add.text(x, y, label, { fontFamily: 'monospace', fontSize: '16px', color: '#ffffff' }).setOrigin(0.5).setScrollFactor(0).setDepth(11).setAlpha(0.8);
+      c.on('pointerdown', down);
+      c.on('pointerup', up);
+      c.on('pointerout', up);
+    };
+    const t = this.touch;
+    btn(34, '◀', () => (t.left = true), () => (t.left = false));
+    btn(88, '▶', () => (t.right = true), () => (t.right = false));
+    btn(GAME_WIDTH - 88, 'X', () => (t.action = true), () => {});
+    btn(GAME_WIDTH - 34, '▲', () => { t.jump = true; t.jumpPressed = true; }, () => (t.jump = false));
   }
 
   private spawnEnemy(x: number, y: number) {
@@ -123,11 +145,14 @@ export class LevelScene extends Phaser.Scene {
   update(time: number) {
     if (this.finished) return;
     const body = this.player.body as Phaser.Physics.Arcade.Body;
-    const left = this.keys.left.isDown || this.keys.a.isDown;
-    const right = this.keys.right.isDown || this.keys.d.isDown;
-    const jumpHeld = this.keys.jump.isDown || this.keys.up.isDown || this.keys.w.isDown;
-    const jumpPressed = Phaser.Input.Keyboard.JustDown(this.keys.jump) || Phaser.Input.Keyboard.JustDown(this.keys.up) || Phaser.Input.Keyboard.JustDown(this.keys.w);
-    const actionPressed = Phaser.Input.Keyboard.JustDown(this.keys.action) || Phaser.Input.Keyboard.JustDown(this.keys.action2);
+    const t = this.touch;
+    const left = this.keys.left.isDown || this.keys.a.isDown || t.left;
+    const right = this.keys.right.isDown || this.keys.d.isDown || t.right;
+    const jumpHeld = this.keys.jump.isDown || this.keys.up.isDown || this.keys.w.isDown || t.jump;
+    const jumpPressed = Phaser.Input.Keyboard.JustDown(this.keys.jump) || Phaser.Input.Keyboard.JustDown(this.keys.up) || Phaser.Input.Keyboard.JustDown(this.keys.w) || t.jumpPressed;
+    const actionPressed = Phaser.Input.Keyboard.JustDown(this.keys.action) || Phaser.Input.Keyboard.JustDown(this.keys.action2) || t.action;
+    t.jumpPressed = false;
+    t.action = false;
     const onGround = body.blocked.down;
 
     // Course
@@ -277,9 +302,10 @@ export class LevelScene extends Phaser.Scene {
   private banner(text: string, color: string) {
     this.add.text(GAME_WIDTH / 2, GAME_HEIGHT / 2 - 10, text, { fontFamily: 'monospace', fontSize: '24px', color })
       .setOrigin(0.5).setScrollFactor(0).setStroke('#000000', 4);
-    this.add.text(GAME_WIDTH / 2, GAME_HEIGHT / 2 + 20, 'ENTRÉE : rejouer', { fontFamily: 'monospace', fontSize: '11px', color: '#ffffff' })
+    this.add.text(GAME_WIDTH / 2, GAME_HEIGHT / 2 + 20, 'ENTRÉE ou toucher : rejouer', { fontFamily: 'monospace', fontSize: '11px', color: '#ffffff' })
       .setOrigin(0.5).setScrollFactor(0);
     this.input.keyboard?.once('keydown-ENTER', () => this.scene.start('Select'));
+    this.time.delayedCall(500, () => this.input.once('pointerdown', () => this.scene.start('Select')));
   }
 
   private win() {

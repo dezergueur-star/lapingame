@@ -31,7 +31,7 @@ export class SelectScene extends Phaser.Scene {
     this.nameText = this.add.text(GAME_WIDTH / 2, 160, '', { fontFamily: 'monospace', fontSize: '16px', color: '#ffffff' }).setOrigin(0.5);
     this.infoText = this.add.text(GAME_WIDTH / 2, 185, '', { fontFamily: 'monospace', fontSize: '11px', color: '#cfe8c0' }).setOrigin(0.5);
     this.statText = this.add.text(GAME_WIDTH / 2, 208, '', { fontFamily: 'monospace', fontSize: '10px', color: '#9fb3a8' }).setOrigin(0.5);
-    this.add.text(GAME_WIDTH / 2, 245, '← → choisir    ENTRÉE valider', { fontFamily: 'monospace', fontSize: '10px', color: '#7f8f86' }).setOrigin(0.5);
+    this.add.text(GAME_WIDTH / 2, 245, '← → choisir    ENTRÉE valider    (tactile : toucher 2 fois)', { fontFamily: 'monospace', fontSize: '10px', color: '#7f8f86' }).setOrigin(0.5);
 
     const kb = this.input.keyboard!;
     kb.on('keydown-LEFT', () => this.move(-1));
