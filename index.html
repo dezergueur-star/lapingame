@@ -2,17 +2,24 @@
 <html lang="fr">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
     <title>Lapingame</title>
     <meta name="claude:search" content="Lapingame est un jeu de plateforme rétro en pixel art jouable dans le navigateur. On choisit un héros parmi quatre (un catcheur, un lapin, une bouteille de soda, un magicien), chacun avec sa capacité, puis on court et saute jusqu'au drapeau en évitant les ennemis. Jouable au clavier ou au tactile." />
     <style>
       html, body { margin: 0; height: 100%; background: #111; }
       #game { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; }
-      canvas { image-rendering: pixelated; }
+      canvas { image-rendering: pixelated; touch-action: none; }
+      body { touch-action: none; -webkit-user-select: none; user-select: none; overscroll-behavior: none; }
+      #tourne { display: none; position: fixed; inset: 0; background: #10292b; color: #ffd23f; font: 20px monospace;
+        align-items: center; justify-content: center; text-align: center; padding: 24px; z-index: 10; }
+      @media (orientation: portrait) and (pointer: coarse) { #tourne { display: flex; } }
     </style>
   </head>
   <body>
     <div id="game"></div>
+    <div id="tourne">Tourne ton téléphone<br>en mode paysage ↻</div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

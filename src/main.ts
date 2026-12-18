@@ -6,7 +6,9 @@ import { LevelScene } from './scenes/LevelScene';
 import { GAME_WIDTH, GAME_HEIGHT } from './config';
 
 
-new Phaser.Game({
+import { initAudio } from './sfx';
+
+const game = new Phaser.Game({
   type: Phaser.AUTO,
   parent: 'game',
   width: GAME_WIDTH,
@@ -17,3 +19,5 @@ new Phaser.Game({
   physics: { default: 'arcade', arcade: { gravity: { x: 0, y: 1000 }, debug: false } },
   scene: [BootScene, TitleScene, SelectScene, LevelScene]
 });
+
+initAudio(game);

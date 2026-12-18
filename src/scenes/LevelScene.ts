@@ -1,6 +1,8 @@
 import Phaser from 'phaser';
 import { HEROES, Hero } from '../heroes';
 import { GAME_WIDTH, GAME_HEIGHT } from '../config';
+import { TouchControls, TouchState } from '../touch';
+import { sfx, startMusic, stopMusic, toggleMute, isMuted } from '../sfx';
 
 
 // Niveaux disponibles : la carte vient d'un fichier Tiled (public/assets/maps/*.tmj)
@@ -25,7 +27,7 @@ export class LevelScene extends Phaser.Scene {
   private bgFar!: Phaser.GameObjects.TileSprite;
   private bgNear!: Phaser.GameObjects.TileSprite;
   private keys!: Record<'left' | 'right' | 'up' | 'jump' | 'a' | 'd' | 'w' | 'action' | 'action2', Phaser.Input.Keyboard.Key>;
-  private touch = { left: false, right: false, jump: false, jumpPressed: false, action: false };
+  private touch: TouchState = { left: false, right: false, jump: false, jumpPressed: false, action: false };
   private hearts: Phaser.GameObjects.Image[] = [];
   private life = 3;
   private invulnerableUntil = 0;
@@ -118,35 +120,28 @@ export class LevelScene extends Phaser.Scene {
       a: kb.addKey(K.A), d: kb.addKey(K.D), w: kb.addKey(K.W), action: kb.addKey(K.X), action2: kb.addKey(K.J)
     };
     kb.on('keydown-ESC', () => this.scene.start('Select'));
-    if (this.sys.game.device.input.touch) this.addTouchControls();
+    const hasAction = this.hero.ability === 'grab' || this.hero.ability === 'spell';
+    if (this.sys.game.device.input.touch) this.touch = new TouchControls(this, hasAction).state;
+
+    // Bouton son (M au clavier)
+    const mute = this.add.text(56, 6, isMuted() ? 'SON : NON' : 'SON : OUI', { fontFamily: 'monospace', fontSize: '10px', color: '#ffffff', backgroundColor: '#00000066', padding: { x: 6, y: 3 } })
+      .setOrigin(0, 0).setScrollFactor(0).setDepth(25).setInteractive();
+    const flip = () => mute.setText(toggleMute() ? 'SON : NON' : 'SON : OUI');
+    mute.on('pointerdown', (_p: Phaser.Input.Pointer, _x: number, _y: number, ev: Phaser.Types.Input.EventData) => { ev.stopPropagation(); flip(); });
+    kb.on('keydown-M', flip);
+    startMusic();
+    this.events.once('shutdown', stopMusic);
 
     this.hearts = [];
     for (let i = 0; i < 3; i++) this.hearts.push(this.add.image(12 + i * 14, 12, 'heart').setScrollFactor(0).setDepth(10));
-    this.add.text(GAME_WIDTH - 6, 6, `${this.hero.name}  ·  X/J : action  ·  Échap : héros`, { fontFamily: 'monospace', fontSize: '9px', color: '#cfe8c0' })
+    const isTouch = this.sys.game.device.input.touch;
+    this.add.text(GAME_WIDTH - 6, 6, isTouch ? this.hero.name : `${this.hero.name}  ·  X/J : action  ·  M : son  ·  Échap : héros`, { fontFamily: 'monospace', fontSize: '9px', color: '#cfe8c0' })
       .setOrigin(1, 0).setScrollFactor(0).setDepth(10);
 
     // Titre du niveau au départ
     const title = this.add.text(GAME_WIDTH / 2, 60, lvl.title, { fontFamily: 'monospace', fontSize: '18px', color: '#ffd23f' })
       .setOrigin(0.5).setScrollFactor(0).setDepth(10).setStroke('#000000', 4);
     this.tweens.add({ targets: title, alpha: 0, delay: 1800, duration: 600, onComplete: () => title.destroy() });
-  }
-
-  // Boutons tactiles pour jouer sur téléphone
-  private addTouchControls() {
-    this.input.addPointer(3);
-    const y = GAME_HEIGHT - 30;
-    const btn = (x: number, label: string, down: () => void, up: () => void) => {
-      const c = this.add.circle(x, y, 22, 0xffffff, 0.18).setScrollFactor(0).setDepth(20).setInteractive();
-      this.add.text(x, y, label, { fontFamily: 'monospace', fontSize: '16px', color: '#ffffff' }).setOrigin(0.5).setScrollFactor(0).setDepth(21).setAlpha(0.8);
-      c.on('pointerdown', down);
-      c.on('pointerup', up);
-      c.on('pointerout', up);
-    };
-    const t = this.touch;
-    btn(34, '◀', () => (t.left = true), () => (t.left = false));
-    btn(88, '▶', () => (t.right = true), () => (t.right = false));
-    btn(GAME_WIDTH - 88, 'X', () => (t.action = true), () => {});
-    btn(GAME_WIDTH - 34, '▲', () => { t.jump = true; t.jumpPressed = true; }, () => (t.jump = false));
   }
 
   // Crapaud : marche, fait demi-tour au bord, bondit de temps en temps
@@ -188,7 +183,7 @@ export class LevelScene extends Phaser.Scene {
     this.player.setFlipX(this.facing < 0);
 
     // Saut (relâcher tôt = saut plus court)
-    if (jumpPressed && onGround) body.setVelocityY(-this.hero.jump);
+    if (jumpPressed && onGround) { body.setVelocityY(-this.hero.jump); sfx.jump(); }
     if (!jumpHeld && body.velocity.y < -150) body.setVelocityY(-150);
 
     // Capacités
@@ -209,7 +204,7 @@ export class LevelScene extends Phaser.Scene {
 
     // Eau du marais ou chute dans le vide : on perd un cœur et on revient au dernier totem
     const inWater = this.water.getTileAtWorldXY(this.player.x, this.player.y + 4)?.index ?? -1;
-    if (inWater > 0 || this.player.y > this.worldH + 40) this.hurt(true);
+    if (inWater > 0 || this.player.y > this.worldH + 40) { if (inWater > 0) sfx.splash(); this.hurt(true); }
 
     // Clignotement d'invulnérabilité
     this.player.setAlpha(time < this.invulnerableUntil && Math.floor(time / 80) % 2 === 0 ? 0.3 : 1);
@@ -260,6 +255,7 @@ export class LevelScene extends Phaser.Scene {
   private reachCheckpoint(c: Phaser.Physics.Arcade.Image) {
     if (c.getData('on')) return;
     c.setData('on', true).setTexture('checkpoint-on');
+    sfx.checkpoint();
     this.spawn.set(c.x, c.y + 5);
     for (let i = 0; i < 8; i++) {
       const b = this.add.image(c.x + Phaser.Math.Between(-8, 8), c.y, 'bubble').setTint(0x7ff0d8);
@@ -273,6 +269,7 @@ export class LevelScene extends Phaser.Scene {
     // Écrasement par le dessus
     if (pb.velocity.y > 0 && this.player.y < e.y - 6) {
       this.killEnemy(e);
+      sfx.stomp();
       pb.setVelocityY(-280);
       return;
     }
@@ -285,6 +282,7 @@ export class LevelScene extends Phaser.Scene {
     this.life--;
     this.hearts.forEach((h, i) => h.setVisible(i < this.life));
     this.cameras.main.shake(120, 0.01);
+    if (!fell) sfx.hurt();
     if (this.life <= 0) { this.gameOver(); return; }
     this.invulnerableUntil = now + 1200;
     if (fell) {
@@ -308,6 +306,7 @@ export class LevelScene extends Phaser.Scene {
     this.lastSpell = time;
     const s = this.spells.create(this.player.x + this.facing * 10, this.player.y - 2, 'spell') as Phaser.Physics.Arcade.Image;
     s.setVelocityX(320 * this.facing);
+    sfx.spell();
     this.time.delayedCall(900, () => s.destroy());
   }
 
@@ -321,6 +320,7 @@ export class LevelScene extends Phaser.Scene {
       b.setAllowGravity(true);
       b.checkCollision.none = false;
       e.setVelocity(320 * this.facing, -120);
+      sfx.throw();
       this.time.delayedCall(1500, () => this.killEnemy(e));
       return;
     }
@@ -335,6 +335,7 @@ export class LevelScene extends Phaser.Scene {
     b.setAllowGravity(false);
     b.checkCollision.none = true;
     this.carried = target;
+    sfx.grab();
   }
 
   private dropCarried() {
@@ -360,12 +361,16 @@ export class LevelScene extends Phaser.Scene {
     if (this.finished) return;
     this.finished = true;
     this.physics.pause();
+    stopMusic();
+    sfx.win();
     this.banner('MARAIS TRAVERSÉ !', '#ffd23f');
   }
 
   private gameOver() {
     this.finished = true;
     this.physics.pause();
+    stopMusic();
+    sfx.lose();
     this.banner('PERDU...', '#ff5566');
   }
 }

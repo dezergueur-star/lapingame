@@ -17,7 +17,9 @@ Stack : TypeScript, Phaser 3, Vite. Déploiement automatique sur GitHub Pages.
 - Flèches ou A/D : se déplacer
 - Espace, Haut ou W : sauter (relâcher tôt pour un petit saut)
 - X ou J : action du héros
+- M : couper ou remettre le son
 - Échap : revenir au choix du héros
+- Sur téléphone (en paysage) : joystick à gauche, zone de saut à droite, bouton X pour l'action
 
 ## Développement
 
